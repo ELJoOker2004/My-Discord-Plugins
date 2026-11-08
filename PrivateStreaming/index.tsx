@@ -325,7 +325,7 @@ export default definePlugin({
         {
             find: '"data-window-chrome":"true"',
             replacement: {
-                match: /(function \i\((\i)\)\{)(?=let\{(?=[^}]{0,150}\bleading:)(?=[^}]{0,150}\btitle:)(?=[^}]{0,150}\btrailing:))/,
+                match: /(function(?: \i)?\((\i)\)\{)(?=let\{(?=[^}]{0,150}\bleading:)(?=[^}]{0,150}\btitle:)(?=[^}]{0,150}\btrailing:))/,
                 replace: "$1$2=$self.windowTitleProps($2);"
             }
         },

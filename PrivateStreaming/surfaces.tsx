@@ -56,12 +56,11 @@ const classRules = [...new Set(Object.values(classGroups).flat())].map(name => (
 const classHints = new Map<string, { tokens: string[]; hints: Hint[]; }[]>();
 const accountFilter = filters.byClassNames("iconForeground", "accountPopoutButtonWrapper", "container");
 let listening = false;
-let initialized = false;
 
 function isCssModule(value: unknown): value is Record<string, string> {
     if (!value || typeof value !== "object") return false;
-    const values = Object.values(value);
-    return values.length > 0 && values.every(item => typeof item === "string");
+    const keys = Object.keys(value);
+    return keys.length > 0 && keys.every(key => typeof Object.getOwnPropertyDescriptor(value, key)?.value === "string");
 }
 
 function bindClasses(value: unknown) {
@@ -83,7 +82,6 @@ function bindClasses(value: unknown) {
 
 export function startSurfaces() {
     if (listening) return;
-    initialized = true;
     listening = true;
     for (const module of findAll(isCssModule, { topLevelOnly: true })) bindClasses(module);
     moduleListeners.add(bindClasses);
@@ -216,7 +214,7 @@ const PortalScope = ErrorBoundary.wrap(function PortalScope({ children }: Portal
 }, { noop: true });
 
 export function portalContents(children: React.ReactNode) {
-    return <PortalScope>{children}</PortalScope>;
+    return listening ? <PortalScope>{children}</PortalScope> : children;
 }
 
 const secondaryClasses = ["name", "nameText", "aboutMe", "pronouns", "statusText", "headerTitle", "headerText", "headerFull", "headerName", "partyMember", "sectionTitle", "voiceSectionDetails", "textContent", "activityName", "channelInfo", "emoji", "truncated", "linkTop", "titleWrapper", "titleText", "content", "description", "text", "searchAnswer", "searchFilter"];
@@ -244,8 +242,7 @@ const mediaStyles = ["backgroundImage", "content", "listStyleImage", "borderImag
 
 export function renderHost(type: React.ElementType, props: SurfaceProps, key: string | null, factory: ElementFactory, keyFirst = false) {
     const create = (tag: React.ElementType, value: React.HTMLAttributes<HTMLElement>) => keyFirst ? factory(tag, key, value) : factory(tag, value, key);
-    if (typeof type !== "string" || props?.["data-vc-private-streaming"]) return create(type, props);
-    if (!initialized) startSurfaces();
+    if (!listening || typeof type !== "string" || props?.["data-vc-private-streaming"]) return create(type, props);
     if (!getHints(props).size && !classHas(props, secondaryClasses) && !props.title && !props.id && !props.src && !props.href && !props["data-list-item-id"] && !mediaStyles.some(key => props.style?.[key])
         && props.role !== "tooltip" && !props["data-slate-editor"] && type !== "video" && type !== "canvas" && type !== "p" && type !== "nav" && type !== "header") return create(type, props);
     return create(ScopedSurface, { ...props, elementType: type } as SurfaceProps);
