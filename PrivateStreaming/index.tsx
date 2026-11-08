@@ -7,7 +7,7 @@
 import "./style.css";
 
 import { definePluginSettings, migratePluginSetting } from "@api/Settings";
-import { HeadingSecondary } from "@components/Heading";
+import { Heading } from "@components/Heading";
 import { Paragraph } from "@components/Paragraph";
 import { EquicordDevs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
@@ -148,7 +148,7 @@ const settings = definePluginSettings({
 function SettingsSection({ option }: PluginSettingComponentProps) {
     return (
         <section>
-            <HeadingSecondary>{option.componentProps?.title}</HeadingSecondary>
+            <Heading tag="h3">{option.componentProps?.title}</Heading>
             <Paragraph>{option.componentProps?.description}</Paragraph>
         </section>
     );
@@ -172,7 +172,7 @@ function failProtection(message: string) {
     if (lastError === message) return;
     lastError = message;
     logger.error(message);
-    showToast("Private Streaming: capture protection is unavailable. See plugin settings for details.", "failure");
+    showToast({ text: "Private Streaming: capture protection is unavailable. See plugin settings for details.", variant: "critical" });
 }
 
 function checkProtection(sharing: boolean, streamerMode: boolean) {
@@ -260,15 +260,17 @@ function toggleMasking(event: KeyboardEvent) {
         event.preventDefault();
         event.stopImmediatePropagation();
         if (matchesKeybind(event, settings.store.toggleKeybind)) {
-            showToast("Choose different shortcuts for capture protection and blur in PrivateStreaming settings.", "failure");
+            showToast({ text: "Choose different shortcuts for capture protection and blur in PrivateStreaming settings.", variant: "critical" });
             return;
         }
         const protect = !settings.store.protectWindow;
         paused = available && !protect;
         settings.store.protectWindow = protect;
-        showToast(!available
-            ? (protect ? "Window hiding will activate with your chosen trigger." : "Window hiding is disabled.")
-            : protect ? "Hiding Discord from captures." : "Discord can appear in captures.");
+        showToast({
+            text: !available
+                ? (protect ? "Window hiding will activate with your chosen trigger." : "Window hiding is disabled.")
+                : protect ? "Hiding Discord from captures." : "Discord can appear in captures."
+        });
         return;
     }
     if (captureProtected || !available || !settings.store.blurEnabled || !matchesKeybind(event, settings.store.toggleKeybind)) return;
