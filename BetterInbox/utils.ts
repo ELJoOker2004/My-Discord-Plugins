@@ -6,8 +6,8 @@
 
 import { DataStore } from "@api/index";
 import { Logger } from "@utils/Logger";
-import { findByCodeLazy, findStoreLazy } from "@webpack";
-import { ChannelStore, lodash, MessageStore, ReadStateUtils, RelationshipStore, UserGuildSettingsStore, UserStore } from "@webpack/common";
+import { findByCodeLazy, findByPropsLazy } from "@webpack";
+import { ChannelStore, lodash, MessageStore, ReadStateUtils, RecentMentionsStore, RelationshipStore, SelectedChannelStore, UserGuildSettingsStore, UserStore } from "@webpack/common";
 
 import { settings } from "./settings";
 import { ActivityKind, ActivityMeta, AnyUser, InboxRecord, RawAuthor, RawMessage, StoredEntry, StoredEntrySnapshot, SyntheticOpts, TabConfig } from "./types";
@@ -15,8 +15,22 @@ import { ActivityKind, ActivityMeta, AnyUser, InboxRecord, RawAuthor, RawMessage
 const logger = new Logger("BetterInbox");
 const LOG_KEY = "BetterInbox_log_v2";
 
-const RecentMentionsStore: { getMentions(): InboxRecord[]; } = findStoreLazy("RecentMentionsStore");
 const createMessageRecord: (raw: RawMessage) => InboxRecord = findByCodeLazy(".createFromServer(", ".isBlockedForMessage", "messageReference:");
+const RecentMentionsActions: {
+    fetchRecentMentions(options: { before?: string; limit: number; guildId: string | null; roles: boolean; everyone: boolean; }): Promise<void>;
+} = findByPropsLazy("fetchRecentMentions", "deleteRecentMention");
+
+export function fetchNativeMentions(before?: string) {
+    if (RecentMentionsStore.loading) return;
+    const channel = ChannelStore.getChannel(SelectedChannelStore.getChannelId());
+    void RecentMentionsActions.fetchRecentMentions({
+        before,
+        limit: 25,
+        guildId: RecentMentionsStore.guildFilter === "THIS_SERVER" ? channel?.getGuildId() ?? null : null,
+        roles: RecentMentionsStore.roleFilter,
+        everyone: RecentMentionsStore.everyoneFilter
+    }).catch(err => logger.error("Could not load mentions", err));
+}
 
 export function getNativeMentions(): InboxRecord[] {
     try {
@@ -182,7 +196,10 @@ export function markTabRead(tabId: number): boolean {
             changed = true;
         }
     }
-    if (changed) persist();
+    if (changed) {
+        persist();
+        notifyLogChange();
+    }
     return changed;
 }
 
@@ -275,21 +292,6 @@ function shouldDropEntry(e: StoredEntry): boolean {
 function shouldDropNative(rec: InboxRecord): boolean {
     const hasRoleMention = Array.isArray(rec.mentionRoles) && rec.mentionRoles.length > 0;
     return shouldDropForFilters(rec.channel_id, !!rec.mentionEveryone, hasRoleMention, rec.mentions as Array<{ id?: string; } | string>);
-}
-
-export function tabHasContent(tabId: number): boolean {
-    const cfg = TABS.find(t => t.id === tabId);
-    if (!cfg) return false;
-    if (cfg.kinds === null) {
-        if (activityLog.some(e => !shouldDropEntry(e))) return true;
-    } else {
-        const allowed = new Set(cfg.kinds);
-        if (activityLog.some(e => allowed.has(e.kind) && !shouldDropEntry(e))) return true;
-    }
-    if (cfg.includeDiscordMentions && settings.store.includeDiscordMentions) {
-        return getNativeMentions().some(rec => !shouldDropNative(rec));
-    }
-    return false;
 }
 
 export function getDisplayMessages(tabId: number, limit = Infinity): { messages: InboxRecord[]; total: number; } {

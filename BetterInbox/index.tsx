@@ -17,8 +17,8 @@ import { classes } from "@utils/misc";
 import { useForceUpdater } from "@utils/react";
 import definePlugin from "@utils/types";
 import type { ScrollerBaseRef } from "@vencord/discord-types";
-import { findCssClasses } from "@webpack";
-import { ChannelRouter, ChannelStore, ContextMenuApi, GuildStore, IconUtils, Menu, MessageStore, NavigationRouter, ReadStateUtils, ScrollerThin, TabBar, Tooltip, useEffect, useRef, UserStore, useState } from "@webpack/common";
+import { findByPropsLazy, findCssClasses } from "@webpack";
+import { ChannelRouter, ChannelStore, ContextMenuApi, GuildStore, IconUtils, Menu, MessageStore, NavigationRouter, ReadStateUtils, RecentMentionsStore, ScrollerThin, SelectedChannelStore, TabBar, Tooltip, useEffect, useRef, UserStore, useState, useStateFromStores } from "@webpack/common";
 
 import hideNativesStyle from "./hideNatives.css?managed";
 import { settings, settingsCallbacks } from "./settings";
@@ -37,6 +37,7 @@ import {
 import {
     clearTab,
     deleteEntry,
+    fetchNativeMentions,
     flushPersist,
     getActivityLog,
     getDisplayMessages,
@@ -46,12 +47,10 @@ import {
     makeSyntheticRaw,
     markEntryRead,
     markTabRead,
-    notifyLogChange,
     processMessageCreate,
     processMessageUpdate,
     pushEntry,
     shortenContent,
-    tabHasContent,
     TABS,
     userMessagedChannelIds,
     userToJson
@@ -63,6 +62,9 @@ const cl = classNameFactory("vc-betterinbox-");
 const MIN_TAB_ID = 9;
 const MAX_TAB_ID = 12;
 const OUR_TAB_MARKER_CLASS = "vc-betterinbox-our-tab";
+const NativeTabs: Record<"UNREADS" | "MENTIONS" | "BOOKMARKS" | "REMINDERS", number> = findByPropsLazy("UNREADS", "MENTIONS", "BOOKMARKS", "REMINDERS");
+const TAB_SETTINGS = ["showAllTab", "showMentionsTab", "showReactionsTab", "showActivityTab", "hideNativeTabs", "ignoreEveryoneAndRoleMentions", "ignoreMutedServers"] satisfies Array<keyof typeof settings.store>;
+const CONTENT_SETTINGS = ["includeDiscordMentions", "ignoreEveryoneAndRoleMentions", "ignoreMutedServers"] satisfies Array<keyof typeof settings.store>;
 
 // Fresh (retried) finds instead of lazy proxies: touching a lazy CSS-classes
 // proxy before the inbox modules load would permanently cache an empty result.
@@ -111,6 +113,20 @@ function syncHideNatives() {
 settingsCallbacks.onHideNativeTabsChange = () => {
     try { syncHideNatives(); } catch (err) { logger.error("syncHideNatives failed", err); }
 };
+
+function useInboxProps<T extends { tab: number; }>(props: T): T {
+    const options = settings.use(TAB_SETTINGS);
+    const forceUpdate = useForceUpdater();
+    useEffect(() => {
+        logSubscribers.add(forceUpdate);
+        return () => { logSubscribers.delete(forceUpdate); };
+    }, [forceUpdate]);
+
+    const cfg = TABS.find(t => t.id === props.tab);
+    const visible = cfg ? options[cfg.settingKey]
+        : !options.hideNativeTabs || props.tab === NativeTabs.BOOKMARKS || props.tab === NativeTabs.REMINDERS;
+    return visible ? props : { ...props, tab: TABS.find(t => options[t.settingKey])?.id ?? NativeTabs.BOOKMARKS };
+}
 
 function renderSyntheticContent(kind: ActivityKind, meta?: ActivityMeta) {
     if (kind === "reaction") {
@@ -309,6 +325,17 @@ interface BetterInboxContentProps {
 }
 
 function BetterInboxContent({ tabId, onJump, renderInboxMsg }: BetterInboxContentProps) {
+    const options = settings.use(CONTENT_SETTINGS);
+    const includeNative = !!TABS.find(t => t.id === tabId)?.includeDiscordMentions && options.includeDiscordMentions;
+    const [nativeMessages, nativeLoading, nativeHasMore, guildFilter, roleFilter, everyoneFilter] = useStateFromStores(
+        [RecentMentionsStore],
+        () => [RecentMentionsStore.getMentions(), RecentMentionsStore.loading, RecentMentionsStore.hasMore,
+            RecentMentionsStore.guildFilter, RecentMentionsStore.roleFilter, RecentMentionsStore.everyoneFilter] as const,
+        [],
+        (previous, next) => previous.every((value, i) => value === next[i])
+    );
+    const selectedChannelId = useStateFromStores([SelectedChannelStore], () => SelectedChannelStore.getChannelId());
+    const guildChannelId = guildFilter === "THIS_SERVER" ? selectedChannelId : undefined;
     const forceUpdate = useForceUpdater();
     const [limit, setLimit] = useState(getPageSize);
     const scrollerRef = useRef<ScrollerBaseRef | null>(null);
@@ -318,20 +345,29 @@ function BetterInboxContent({ tabId, onJump, renderInboxMsg }: BetterInboxConten
     }, []);
 
     useEffect(() => {
+        if (includeNative) fetchNativeMentions();
+    }, [includeNative, guildChannelId, guildFilter, roleFilter, everyoneFilter]);
+
+    useEffect(() => {
         logSubscribers.add(forceUpdate);
         return () => { logSubscribers.delete(forceUpdate); };
     }, [forceUpdate]);
 
     useEffect(() => {
-        if (markTabRead(tabId)) forceUpdate();
-    }, [tabId, forceUpdate]);
+        markTabRead(tabId);
+    }, [tabId]);
 
     const { messages: snapshot, total } = getDisplayMessages(tabId, limit);
     // Compare against the page limit, not the rendered count: entries whose
     // record fails to build are skipped, which would otherwise leave a
     // "Load More" that can never load anything.
-    const hasMore = total > limit;
-    const loadMore = () => setLimit(l => l + getPageSize());
+    const loading = includeNative && nativeLoading;
+    const hasMore = total > limit || (includeNative && nativeHasMore);
+    const loadMore = () => {
+        if (loading) return;
+        if (includeNative && nativeHasMore && total <= limit) fetchNativeMentions(nativeMessages?.at(-1)?.id);
+        setLimit(l => l + getPageSize());
+    };
 
     // Mirrors Discord's own inbox scroller: page in more once the user is
     // within 250px of the bottom.
@@ -386,8 +422,8 @@ function BetterInboxContent({ tabId, onJump, renderInboxMsg }: BetterInboxConten
         );
     };
 
-    if (snapshot.length === 0) {
-        return <div className={cl("caught-up")}>You're all caught up!</div>;
+    if (snapshot.length === 0 && !hasMore) {
+        return <div className={cl("caught-up")}>{loading ? "Loading mentions…" : "You're all caught up!"}</div>;
     }
 
     return (
@@ -397,9 +433,10 @@ function BetterInboxContent({ tabId, onJump, renderInboxMsg }: BetterInboxConten
             onScroll={onScroll}
         >
             {snapshot.map(renderEntry)}
+            {loading && <div className={cl("caught-up")}>Loading mentions…</div>}
             {hasMore && (
                 <div className={cl("load-more")}>
-                    <Button variant="secondary" size="small" onClick={loadMore}>
+                    <Button variant="secondary" size="small" onClick={loadMore} disabled={loading}>
                         Load More
                     </Button>
                 </div>
@@ -439,18 +476,14 @@ export default definePlugin({
     settings,
     managedStyle: hideNativesStyle,
 
-    // Discord merged the inbox tab bar and the inbox message renderer into a
-    // single module in July 2026, so all replacements now share one find.
-    // The old second group (find: ".guildFilter:null") no longer matches
-    // anything, and the renderer's `gotoMessage` prop is now `onJump`.
     patches: [
         {
             find: "#{intl::UNREADS_TAB_LABEL}),className:",
             group: true,
             replacement: [
                 {
-                    match: /#{intl::Fn6Odn::raw}\)\}\)\}\):null/,
-                    replace: "$&,$self.renderTab(9),$self.renderTab(10),$self.renderTab(11),$self.renderTab(12)"
+                    match: /(?<=onItemSelect:\i,className:\i\.\i,children:\[)/,
+                    replace: "$self.renderTab(9),$self.renderTab(10),$self.renderTab(11),$self.renderTab(12),"
                 },
                 {
                     match: /(id:\i\.\i\.BOOKMARKS,className:)(\i\.\i)/,
@@ -461,11 +494,11 @@ export default definePlugin({
                     replace: "$1$self.showNativeTab($2)"
                 },
                 {
-                    match: /:(\i)===\i\.\i\.MENTIONS\?\(0,.{0,500}null}/,
+                    match: /:(\i)===\i\.\i\.MENTIONS\?\(0,\i\.jsx\)\(\i,\{\}\):null/,
                     replace: `: ($1 >= ${MIN_TAB_ID} && $1 <= ${MAX_TAB_ID}) ? $self.renderClearButton($1) $&`
                 },
                 {
-                    match: /:(\i)===\i\.\i\.MENTIONS\?\(0,.{0,500}onJump:(\i)}\)/,
+                    match: /:(\i)===\i\.\i\.MENTIONS\?\(0,\i\.jsx\)\(\i,\{onJump:(\i)\}\)/,
                     replace: `: ($1 >= ${MIN_TAB_ID} && $1 <= ${MAX_TAB_ID}) ? $self.renderContent($1, $2) $&`
                 },
                 {
@@ -475,6 +508,10 @@ export default definePlugin({
                 {
                     match: /onClick:\(\)=>(\i\.\i\.deleteRecentMention\((\i)\.id\))/,
                     replace: "onClick: () => $2._betterInbox ? $self.deleteEntry($2._betterInbox.id) : $1"
+                },
+                {
+                    match: /(function \i\()(\i)(\)\{)(?=let\{[^}]{0,200}handleMentionsJump:)/,
+                    replace: "$1$2$3$2=$self.useInboxProps($2);"
                 }
             ]
         }
@@ -599,9 +636,7 @@ export default definePlugin({
                 eventGuildName: guild?.name ?? "",
                 eventStartTime: evt.scheduled_start_time ?? evt.scheduledStartTime ?? ""
             });
-        },
-        LOAD_RECENT_MENTIONS_SUCCESS() { notifyLogChange(); },
-        RECENT_MENTION_DELETE() { notifyLogChange(); }
+        }
     },
 
     renderTab(id: number) {
@@ -611,7 +646,6 @@ export default definePlugin({
             const cfg = TABS.find(t => t.id === id);
             if (!cfg || !settings.store[cfg.settingKey]) return null;
             syncHideNatives();
-            if (!tabHasContent(id)) return null;
             const unread = getUnreadCount(id);
             const { tab, tabLabel } = getTabClasses();
             return (
@@ -644,6 +678,7 @@ export default definePlugin({
     },
 
     deleteEntry,
+    useInboxProps,
 
     async start() {
         // start() must never throw: Equicord skips flux subscriptions and the
