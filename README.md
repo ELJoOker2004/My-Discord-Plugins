@@ -13,7 +13,7 @@ Adds a toggle button to your user area that lets you appear deafened in voice ch
 ### [MultiForward](./multiforward)
 Lets you select multiple messages and forward them all at once. Includes configurable per-message delays, cooldown bursts, and jitter to avoid rate limits.
 
-### [PersistentVoiceMessages](./PersistentVoiceMessages)
+### [PersistentVoiceMessages](./PersistentVoiceMessages) -> added to Equicord (VoiceMessagesInBackground)
 Keeps voice messages playing when you switch channels or direct messages. Adds a responsive mini player to Discord's channel toolbar with live progress, play/pause, seeking, playback speed, source-chat navigation, and synchronized native waveform animation when you return.
 
 ### [PrivateStreaming](./PrivateStreaming)
