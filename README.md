@@ -8,7 +8,7 @@ Custom plugins I wanted to use but didn't find for [Vencord](https://vencord.dev
 Replaces Discord's default inbox with a fully custom notification panel featuring four tabs — All, Mentions, Reactions, and Activity — with per-tab unread badges and paged loading (scroll or "Load More" fetches the next batch). Captures replies, reactions, thread activity, pins, edits, and more. Includes configurable filters to ignore bots, muted servers, and role mentions, with persistent storage and per-entry read/delete controls.
 
 ### [FakeDeafen](./Fake-Def)
-Adds a toggle button to your user area that lets you appear deafened in voice channels while still being able to hear. Patches WebSocket packets to spoof `self_deaf` and `self_mute` status before they're sent to Discord.
+Adds a toggle button to your user area that makes you appear deafened in voice channels while still hearing others. It mutes your microphone locally and watches Discord's returned voice state. A green dot means Discord reported you deafened and muted, while an orange or red dot means the state needs checking. Right-click the button to recheck. Your own Discord voice tile may still show undeafened because local audio remains enabled. Your previous microphone mute state is restored when switched off.
 
 ### [MultiForward](./multiforward)
 Lets you select multiple messages and forward them all at once. Includes configurable per-message delays, cooldown bursts, and jitter to avoid rate limits.
